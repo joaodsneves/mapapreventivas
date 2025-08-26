@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <title>Mapa de Preventivas - Visualização Completa</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <style>
+        body { display: grid; grid-template-columns: 850px 1fr; gap: 20px; margin: 0; height: 100vh; font-family: Arial, sans-serif; background-color: #f9f9f9; }
+        #sidebar { display: flex; flex-direction: column; padding: 20px; background-color: #fff; box-shadow: 2px 0 5px rgba(0,0,0,0.1 ); }
+        #sidebar-content { flex-grow: 1; overflow-y: auto; }
+        #controls { display: flex; gap: 10px; margin-bottom: 20px; }
+        .control-button { flex-grow: 1; padding: 10px; font-size: 14px; font-weight: bold; color: white; border: none; border-radius: 5px; cursor: pointer; }
+        #add-client-btn { background-color: #28a745; } #add-client-btn:hover { background-color: #218838; }
+        #export-btn { background-color: #17a2b8; } #export-btn:hover { background-color: #138496; }
+        #import-btn { background-color: #6c757d; } #import-btn:hover { background-color: #5a6268; }
+        #search, #tecnico-select, #status-select { width: 100%; padding: 10px; margin-bottom: 15px; font-size: 16px; box-sizing: border-box; border: 1px solid #ccc; border-radius: 4px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 15px; }
+        th, td { border: 1px solid #ddd; padding: 10px; text-align: left; vertical-align: middle; }
+        th { background-color: #f2f2f2; font-weight: bold; }
+        tr:hover { background-color: #e9f5ff; }
+        tr.selected { background-color: #d1eaff; font-weight: bold; }
+        .status-select-table { width: 100%; padding: 5px; border: 1px solid #ccc; border-radius: 4px; font-weight: bold; color: white; }
+        .actions-cell { display: flex; gap: 5px; justify-content: center; }
+        .action-button { padding: 8px 10px; font-size: 12px; border: none; border-radius: 5px; cursor: pointer; width: auto; }
+        .complete-btn { background-color: #007bff; color: white; } .complete-btn:hover { background-color: #0056b3; }
+        .edit-btn { background-color: #ffc107; color: #212529; } .edit-btn:hover { background-color: #e0a800; }
+        .delete-btn { background-color: #dc3545; color: white; } .delete-btn:hover { background-color: #c82333; }
+        .modal { display: none; position: fixed; z-index: 1000; left: 0; top: 0; width: 100%; height: 100%; overflow: auto; background-color: rgba(0,0,0,0.5); }
+        .modal-content { background-color: #fefefe; margin: 10% auto; padding: 25px; border: 1px solid #888; width: 80%; max-width: 500px; border-radius: 8px; }
+    </style>
+</head>
+<body>
+    <div id="sidebar">
+        <div id="sidebar-controls">
+            <h2>Controle de Preventivas</h2>
+            <div id="controls">
+                <button id="add-client-btn" class="control-button">Adicionar Cliente</button>
+                <button id="export-btn" class="control-button">Exportar</button>
+                <button id="import-btn" class="control-button" onclick="document.getElementById('import-file').click();">Importar</button>
+                <input type="file" id="import-file" style="display: none;" accept=".json">
+            </div>
+            <input type="text" id="search" placeholder="Buscar por cliente, técnico ou endereço...">
+            <label for="status-select"><strong>Filtrar por status:</strong></label>
+            <select id="status-select">
+                <option value="">Todos os Status</option>
+                <option value="Atrasada">Atrasada</option>
+                <option value="Atenção">Atenção</option>
+                <option value="Em Dia">Em Dia</option>
+            </select>
+            <label for="tecnico-select"><strong>Filtrar por técnico:</strong></label>
+            <select id="tecnico-select"><option value="">Todos os Técnicos</option></select>
+        </div>
+        <div id="sidebar-content">
+            <table id="tabela-clientes">
+                <thead><tr><th>Cliente</th><th>Endereço</th><th>Técnico</th><th>Última Preventiva</th><th>Status</th><th>Ações</th></tr></thead>
+                <tbody></tbody>
+            </table>
+        </div>
+    </div>
+    <div id="map"></div>
+
+    <div id="client-modal" class="modal">
+        <div class="modal-content">
+            <h2 id="modal-title">Adicionar Novo Cliente</h2>
+            <form id="client-form">
+                <input type="hidden" id="clienteId">
+                <label for="nome">Nome do Cliente:</label><input type="text" id="nome" required>
+                <label for="tecnico">Técnico Responsável:</label><input type="text" id="tecnico" required>
+                <label for="endereco">Endereço Completo:</label><input type="text" id="endereco" placeholder="Ex: Rua, Número, Bairro, Cidade, Estado" required>
+                <label for="ultimaPreventiva">Data da Última Preventiva:</label><input type="date" id="ultimaPreventiva" required>
+                <div class="modal-buttons">
+                    <button type="button" id="cancel-btn">Cancelar</button>
+                    <button type="submit" id="save-client-btn">Salvar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        let clientes = [];
+        // DADOS DOS CLIENTES COM COORDENADAS JÁ INSERIDAS
+        const clientesPadrao = [
+            {id: 1, nome: "ondor", tecnico: "Gustavo", endereco: "Rua do Carmo 7, Centro, Rio de Janeiro, RJ", ultimaPreventiva: "2025-07-15", status: "Em Dia", coords: [-22.9035, -43.1768]},
+            {id: 2, nome: "Oceanpact", tecnico: "Rodrigo", endereco: "Rua da Gloria 122, Gloria, Rio de Janeiro, RJ", ultimaPreventiva: "2025-04-20", status: "Atrasada", coords: [-22.9159, -43.1783]},
+            {id: 3, nome: "Núcleos", tecnico: "Gustavo", endereco: "Avenida República do Chile, 230, Centro, Rio de Janeiro, RJ", ultimaPreventiva: "2025-07-15", status: "Em Dia", coords: [-22.9085, -43.1797]},
+            {id: 4, nome: "PHMello", tecnico: "Gustavo", endereco: "Rua do Carmo, 7, Centro, Rio de Janeiro, RJ, 20011020", ultimaPreventiva: "2025-07-15", status: "Em Dia", coords: [-22.9035, -43.1768]},
+            {id: 5, nome: "Everest", tecnico: "Rodrigo", endereco: "Rua Cardoso Quintão, 914, Piedade, Rio de Janeiro, RJ, 21381460", ultimaPreventiva: "2025-04-20", status: "Atrasada", coords: [-22.8754, -43.3153]},
+            {id: 6, nome: "Everesoft", tecnico: "Rodrigo", endereco: "Rua Cardoso Quintão, 671, Piedade, Rio de Janeiro, RJ, 21381460", ultimaPreventiva: "2025-04-20", status: "Atrasada", coords: [-22.8768, -43.3134]},
+            {id: 7, nome: "Garcia e Keener", tecnico: "Rodrigo", endereco: "Avenida Ataulfo de Paiva, 1165, Leblon, Rio de Janeiro, RJ, 22440034", ultimaPreventiva: "2025-04-20", status: "Atrasada", coords: [-22.9843, -43.2215]},
+            {id: 8, nome: "Intercity", tecnico: "Rodrigo", endereco: "Rua Cordeiro da Graça, 598, Santo Cristo, Rio de Janeiro, RJ", ultimaPreventiva: "2025-04-20", status: "Atrasada", coords: [-22.8955, -43.2044]},
+            {id: 9, nome: "MRF", tecnico: "Gustavo", endereco: "Rua Mexico, 31, Centro, Rio de Janeiro, RJ, 20031144", ultimaPreventiva: "2025-07-15", status: "Em Dia", coords: [-22.9088, -43.1761]},
+            {id: 10, nome: "Leonardo Amarante", tecnico: "Gustavo", endereco: "Rua Primeiro de Marco, 23, Centro, Rio de Janeiro, RJ, 20010904", ultimaPreventiva: "2025-07-15", status: "Em Dia", coords: [-22.9019, -43.1749]},
+            {id: 11, nome: "Banco Arbi", tecnico: "Rodrigo", endereco: "Avenida Niemeyer, 2, Leblon, Rio de Janeiro, RJ, 22450-220", ultimaPreventiva: "2025-04-20", status: "Atrasada", coords: [-22.9883, -43.2224]},
+            {id: 12, nome: "DeG", tecnico: "Gustavo", endereco: "Avenida Franklin Roosevelt, 39, Centro, Rio de Janeiro, RJ", ultimaPreventiva: "2025-07-15", status: "Em Dia", coords: [-22.9095, -43.1721]},
+            {id: 13, nome: "Emwork", tecnico: "Gustavo", endereco: "Avenida Franklin Roosevelt, 6, Centro, Rio de Janeiro, RJ, 20021120", ultimaPreventiva: "2025-07-15", status: "Em Dia", coords: [-22.9095, -43.1721]},
+            {id: 14, nome: "Hinfoluz (M&I)", tecnico: "Rodrigo", endereco: "Estr. dos Bandeirantes, 4015, Curicica, Rio de Janeiro, RJ, 22775-113", ultimaPreventiva: "2025-04-20", status: "Atrasada", coords: [-22.9611, -43.3768]},
+            {id: 15, nome: "Injetfour", tecnico: "Rodrigo", endereco: "Rua Miguel Ângelo, 468, Maria da Graça, Rio de Janeiro, RJ, 20785223", ultimaPreventiva: "2025-04-20", status: "Atrasada", coords: [-22.8794, -43.2591]},
+            {id: 16, nome: "JCAA", tecnico: "Gustavo", endereco: "Rua Sete de Setembro, 92, Centro, Rio de Janeiro, RJ, 20050002", ultimaPreventiva: "2025-07-15", status: "Em Dia", coords: [-22.9048, -43.1786]},
+            {id: 17, nome: "Werner Coiffeur", tecnico: "Gustavo", endereco: "Av. Princesa Isabel, 323, 9 andar, Copacabana, Rio de Janeiro, RJ", ultimaPreventiva: "2025-07-15", status: "Em Dia", coords: [-22.9631, -43.1752]},
+            {id: 18, nome: "ProperMarine", tecnico: "Gustavo", endereco: "Av. Rio Branco, 108, Centro, Rio de Janeiro, RJ", ultimaPreventiva: "2025-07-15", status: "Em Dia", coords: [-22.9035, -43.1796]}
+        ];
+        const coresStatus = { Atrasada: { cor: '#dc3545', icone: 'red' }, Atenção: { cor: '#ffc107', icone: 'yellow' }, 'Em Dia': { cor: '#28a745', icone: 'green' } };
+        
+        const map = L.map('map');
+        const marcadores = L.layerGroup().addTo(map);
+        let linhaSelecionada = null;
+        const modal = document.getElementById('client-modal');
+        const modalTitle = document.getElementById('modal-title');
+        const form = document.getElementById('client-form');
+        const clienteIdInput = document.getElementById('clienteId');
+
+        function salvarDados() { localStorage.setItem('dadosPreventivas', JSON.stringify(clientes)); }
+        
+        function carregarDados() {
+            const dadosSalvos = localStorage.getItem('dadosPreventivas');
+            clientes = dadosSalvos ? JSON.parse(dadosSalvos) : [...clientesPadrao];
+            salvarDados(); // Garante que os dados padrão (com coords) sejam salvos na primeira vez
+            redesenharTudo();
+        }
+
+        async function obterCoordenadas(endereco) {
+            try {
+                const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(endereco )}`);
+                const data = await response.json();
+                if (data && data.length > 0) return [parseFloat(data[0].lat), parseFloat(data[0].lon)];
+            } catch (error) { console.error("Erro ao buscar coordenadas:", error); }
+            return null;
+        }
+
+        document.getElementById('export-btn').addEventListener('click', () => {
+            const dadosJson = JSON.stringify(clientes, null, 2);
+            const blob = new Blob([dadosJson], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url; a.download = 'dados_preventivas.json'; a.click(); URL.revokeObjectURL(url);
+        });
+
+        document.getElementById('import-file').addEventListener('change', (event) => {
+            const file = event.target.files[0]; if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const dadosImportados = JSON.parse(e.target.result);
+                    if (Array.isArray(dadosImportados)) { 
+                        clientes = dadosImportados;
+                        salvarDados();
+                        redesenharTudo();
+                    }
+                } catch (error) { alert('Erro ao ler o arquivo.'); }
+            };
+            reader.readAsText(file); event.target.value = '';
+        });
+
+        function concluirPreventiva(id) {
+            const cliente = clientes.find(c => c.id === id);
+            if (cliente && confirm(`Atualizar a data da preventiva para hoje para o cliente ${cliente.nome}?`)) {
+                cliente.ultimaPreventiva = new Date().toISOString().split('T')[0];
+                salvarDados(); redesenharTudo();
+            }
+        }
+
+        function deletarCliente(id) {
+            const cliente = clientes.find(c => c.id === id);
+            if (cliente && confirm(`TEM CERTEZA que deseja excluir o cliente ${cliente.nome}?`)) {
+                clientes = clientes.filter(c => c.id !== id);
+                salvarDados(); redesenharTudo();
+            }
+        }
+
+        document.getElementById('add-client-btn').onclick = () => {
+            form.reset(); clienteIdInput.value = ''; modalTitle.textContent = 'Adicionar Novo Cliente'; modal.style.display = 'block';
+        };
+
+        function abrirModalEdicao(id) {
+            const cliente = clientes.find(c => c.id === id); if (!cliente) return;
+            clienteIdInput.value = cliente.id;
+            document.getElementById('nome').value = cliente.nome;
+            document.getElementById('tecnico').value = cliente.tecnico;
+            document.getElementById('endereco').value = cliente.endereco;
+            document.getElementById('ultimaPreventiva').value = cliente.ultimaPreventiva;
+            modalTitle.textContent = `Editando Cliente: ${cliente.nome}`; modal.style.display = 'block';
+        }
+
+        document.getElementById('cancel-btn').onclick = () => { modal.style.display = 'none'; };
+        window.onclick = (event) => { if (event.target == modal) modal.style.display = 'none'; };
+        
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const saveButton = document.getElementById('save-client-btn');
+            saveButton.textContent = 'Salvando...'; saveButton.disabled = true;
+            const id = clienteIdInput.value ? parseInt(clienteIdInput.value) : null;
+            const endereco = document.getElementById('endereco').value;
+            let coords = await obterCoordenadas(endereco);
+            if (!coords) {
+                alert('Endereço não encontrado. Verifique o endereço e tente novamente.');
+                saveButton.textContent = 'Salvar';
+                saveButton.disabled = false;
+                return;
+            }
+            const dadosCliente = {
+                id: id || Date.now(), nome: document.getElementById('nome').value, tecnico: document.getElementById('tecnico').value,
+                endereco: endereco, ultimaPreventiva: document.getElementById('ultimaPreventiva').value,
+                status: id ? clientes.find(c => c.id === id).status : 'Em Dia',
+                coords: coords
+            };
+            if (id) { const index = clientes.findIndex(c => c.id === id); clientes[index] = dadosCliente; } 
+            else { clientes.push(dadosCliente); }
+            salvarDados(); redesenharTudo();
+            modal.style.display = 'none'; form.reset();
+            saveButton.textContent = 'Salvar'; saveButton.disabled = false;
+        });
+
+        function atualizarStatus(selectElement, id) {
+            const cliente = clientes.find(c => c.id === id);
+            if (cliente) {
+                cliente.status = selectElement.value;
+                salvarDados();
+                redesenharTudo();
+            }
+        }
+
+        function redesenharTudo() {
+            const tbody = document.querySelector("#tabela-clientes tbody");
+            tbody.innerHTML = '';
+            marcadores.clearLayers();
+            const tecnicoSelect = document.querySelector("#tecnico-select");
+            const tecnicos = [...new Set(clientes.map(c => c.tecnico))];
+            const tecnicoSelecionadoAnteriormente = tecnicoSelect.value;
+            while (tecnicoSelect.options.length > 1) tecnicoSelect.remove(1);
+            tecnicos.forEach(tecnico => {
+                const option = document.createElement('option');
+                option.value = tecnico; option.textContent = tecnico; tecnicoSelect.appendChild(option);
+            });
+            tecnicoSelect.value = tecnicoSelecionadoAnteriormente;
+
+            clientes.forEach(cliente => {
+                const tr = document.createElement('tr');
+                tr.dataset.clienteId = cliente.id;
+                const statusInfo = coresStatus[cliente.status] || { cor: '#ccc', icone: 'grey' };
+                
+                let dataFormatada = 'Data inválida';
+                try {
+                    const [ano, mes, dia] = cliente.ultimaPreventiva.split('-');
+                    const dataObj = new Date(ano, mes - 1, dia);
+                    if (!isNaN(dataObj)) {
+                        dataFormatada = dataObj.toLocaleDateString('pt-BR');
+                    }
+                } catch (e) { /* data continua inválida */ }
+
+                tr.innerHTML = `
+                    <td>${cliente.nome}</td>
+                    <td>${cliente.endereco}</td>
+                    <td>${cliente.tecnico}</td>
+                    <td>${dataFormatada}</td>
+                    <td>
+                        <select class="status-select-table" style="background-color: ${statusInfo.cor};" onchange="atualizarStatus(this, ${cliente.id})">
+                            <option value="Em Dia" ${cliente.status === 'Em Dia' ? 'selected' : ''}>Em Dia</option>
+                            <option value="Atenção" ${cliente.status === 'Atenção' ? 'selected' : ''}>Atenção</option>
+                            <option value="Atrasada" ${cliente.status === 'Atrasada' ? 'selected' : ''}>Atrasada</option>
+                        </select>
+                    </td>
+                    <td class="actions-cell">
+                        <button title="Atualizar Data" class="action-button complete-btn" onclick="concluirPreventiva(${cliente.id})"><i class="fas fa-calendar-check"></i></button>
+                        <button title="Editar Cliente" class="action-button edit-btn" onclick="abrirModalEdicao(${cliente.id})"><i class="fas fa-pencil-alt"></i></button>
+                        <button title="Excluir Cliente" class="action-button delete-btn" onclick="deletarCliente(${cliente.id})"><i class="fas fa-trash-alt"></i></button>
+                    </td>`;
+                tbody.appendChild(tr);
+
+                if (cliente.coords && Array.isArray(cliente.coords) && cliente.coords.length === 2) {
+                    const iconeUrl = `https://maps.google.com/mapfiles/ms/icons/${statusInfo.icone}-dot.png`;
+                    const popupContent = `<b>${cliente.nome}</b>  
+<b>Endereço:</b> ${cliente.endereco}  
+<b>Técnico:</b> ${cliente.tecnico}  
+<b>Status:</b> ${cliente.status}`;
+                    const marcador = L.marker(cliente.coords, {
+                        icon: L.icon({ iconUrl: iconeUrl, iconSize: [32, 32], iconAnchor: [16, 32], popupAnchor: [0, -32] } ),
+                        cliente: cliente
+                    }).bindPopup(popupContent);
+                    marcadores.addLayer(marcador);
+                    
+                    tr.addEventListener('click', (event) => {
+                        if (event.target.closest('.actions-cell') || event.target.tagName === 'SELECT') return;
+                        map.setView(marcador.getLatLng(), 16); marcador.openPopup();
+                        if (linhaSelecionada) linhaSelecionada.classList.remove('selected');
+                        tr.classList.add('selected'); linhaSelecionada = tr;
+                    });
+                }
+            });
+            aplicarFiltros();
+        }
+
+        function aplicarFiltros() {
+            const termoBusca = document.getElementById('search').value.toLowerCase();
+            const tecnicoSelecionado = document.getElementById('tecnico-select').value;
+            const statusSelecionado = document.getElementById('status-select').value;
+            const bounds = L.latLngBounds();
+            let algumMarcadorVisivel = false;
+
+            marcadores.eachLayer(marcador => {
+                const cliente = marcador.options.cliente;
+                const correspondeBusca = cliente.nome.toLowerCase().includes(termoBusca) || cliente.tecnico.toLowerCase().includes(termoBusca) || cliente.endereco.toLowerCase().includes(termoBusca);
+                const correspondeTecnico = !tecnicoSelecionado || cliente.tecnico === tecnicoSelecionado;
+                const correspondeStatus = !statusSelecionado || cliente.status === statusSelecionado;
+                
+                if (correspondeBusca && correspondeTecnico && correspondeStatus) {
+                    marcador.addTo(map); 
+                    bounds.extend(marcador.getLatLng());
+                    algumMarcadorVisivel = true;
+                } else {
+                    marcador.removeFrom(map);
+                }
+            });
+
+            document.querySelectorAll("#tabela-clientes tbody tr").forEach(tr => {
+                const cliente = clientes.find(c => c.id === parseInt(tr.dataset.clienteId)); if (!cliente) return;
+                const correspondeBusca = cliente.nome.toLowerCase().includes(termoBusca) || cliente.tecnico.toLowerCase().includes(termoBusca) || cliente.endereco.toLowerCase().includes(termoBusca);
+                const correspondeTecnico = !tecnicoSelecionado || cliente.tecnico === tecnicoSelecionado;
+                const correspondeStatus = !statusSelecionado || cliente.status === statusSelecionado;
+                tr.style.display = (correspondeBusca && correspondeTecnico && correspondeStatus) ? '' : 'none';
+            });
+
+            if (algumMarcadorVisivel) {
+                map.fitBounds(bounds, { padding: [50, 50] });
+            } else {
+                map.setView([-22.9068, -43.1729], 12);
+            }
+        }
+
+        function iniciar() {
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap contributors' } ).addTo(map);
+            carregarDados();
+        }
+
+        document.getElementById('search').addEventListener('input', aplicarFiltros);
+        document.getElementById('tecnico-select').addEventListener('change', aplicarFiltros);
+        document.getElementById('status-select').addEventListener('change', aplicarFiltros);
+
+        iniciar();
+    </script>
+</body>
+</html>
